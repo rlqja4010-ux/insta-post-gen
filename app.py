@@ -1,0 +1,155 @@
+import os
+import io
+import json
+import base64
+import textwrap
+import urllib.request
+import shutil
+from flask import Flask, render_template, request, jsonify
+from PIL import Image, ImageDraw, ImageFont
+import anthropic
+
+app = Flask(__name__)
+
+ANTHROPIC_API_KEY = os.environ.get("ANTHROPIC_API_KEY", "")
+# Vercel 서버리스는 /tmp만 쓰기 가능
+_local_font_dir = os.path.join(os.path.dirname(__file__), "fonts")
+FONT_DIR = _local_font_dir if os.access(os.path.dirname(_local_font_dir), os.W_OK) else "/tmp/fonts"
+os.makedirs(FONT_DIR, exist_ok=True)
+
+FONTS = {
+    "handwriting": {
+        "url": "https://fonts.gstatic.com/s/nanumpenscript/v25/daaDSSYiLGqEal3MvdA_FOL_3FkN2z4.ttf",
+        "path": os.path.join(FONT_DIR, "NanumPen.ttf"),
+        "fallback": "C:/Windows/Fonts/malgun.ttf",
+    },
+    "gothic": {
+        "url": "https://fonts.gstatic.com/s/nanumgothic/v23/PN_3Rfi-oW3hYwmKDpxS7F_LQv37zg.ttf",
+        "path": os.path.join(FONT_DIR, "NanumGothic.ttf"),
+        "fallback": "C:/Windows/Fonts/malgunbd.ttf",
+    },
+}
+
+def ensure_fonts():
+    for name, info in FONTS.items():
+        if not os.path.exists(info["path"]):
+            try:
+                urllib.request.urlretrieve(info["url"], info["path"])
+            except Exception:
+                fallback = info.get("fallback", "")
+                if fallback and os.path.exists(fallback):
+                    shutil.copy(fallback, info["path"])
+
+ensure_fonts()
+
+def get_font_path(font_type):
+    info = FONTS[font_type]
+    if os.path.exists(info["path"]):
+        return info["path"]
+    fallback = info.get("fallback", "")
+    return fallback if os.path.exists(fallback) else None
+
+def generate_quote_and_song(theme: str) -> dict:
+    client = anthropic.Anthropic(api_key=ANTHROPIC_API_KEY)
+    prompt = f"""주제: {theme}
+
+아래 JSON만 출력 (다른 말 없이):
+
+{{
+  "quote": "3~5줄 감성 글귀 (줄바꿈은 \\n 사용)",
+  "song_title": "어울리는 한국 노래 제목",
+  "song_artist": "가수명",
+  "song_reason": "이 노래를 고른 이유 한 줄"
+}}
+
+조건: 글귀는 담백하고 여운 있게. 실제 존재하는 노래."""
+
+    msg = client.messages.create(
+        model="claude-sonnet-4-6",
+        max_tokens=512,
+        messages=[{"role": "user", "content": prompt}]
+    )
+    text = msg.content[0].text.strip()
+    if "```" in text:
+        text = text.split("```")[1]
+        if text.startswith("json"):
+            text = text[4:]
+    return json.loads(text.strip())
+
+SIZE = (1080, 1080)
+
+def make_image_b64(quote, song_title, song_artist, font_type) -> str:
+    img = Image.new("RGB", SIZE, (10, 10, 10))
+    draw = ImageDraw.Draw(img)
+
+    font_path = get_font_path(font_type)
+    try:
+        font_main   = ImageFont.truetype(font_path, 52) if font_path else ImageFont.load_default()
+        font_song   = ImageFont.truetype(font_path, 30) if font_path else ImageFont.load_default()
+        font_artist = ImageFont.truetype(font_path, 26) if font_path else ImageFont.load_default()
+    except Exception:
+        font_main = font_song = font_artist = ImageFont.load_default()
+
+    lines = []
+    for line in quote.split("\n"):
+        wrapped = textwrap.wrap(line, width=18) if line else [""]
+        lines.extend(wrapped)
+
+    line_height = 72
+    total_h = len(lines) * line_height
+    y_start = (SIZE[1] - total_h) // 2 - 60
+
+    for i, line in enumerate(lines):
+        bbox = draw.textbbox((0, 0), line, font=font_main)
+        w = bbox[2] - bbox[0]
+        x = (SIZE[0] - w) // 2
+        draw.text((x, y_start + i * line_height), line, font=font_main, fill=(240, 235, 228))
+
+    line_y = y_start + len(lines) * line_height + 44
+    draw.line([(160, line_y), (920, line_y)], fill=(130, 120, 110), width=1)
+
+    song_text = f"\u266a  {song_title}"
+    bbox = draw.textbbox((0, 0), song_text, font=font_song)
+    draw.text(((SIZE[0] - (bbox[2]-bbox[0])) // 2, line_y + 22), song_text, font=font_song, fill=(160, 140, 120))
+
+    bbox = draw.textbbox((0, 0), song_artist, font=font_artist)
+    draw.text(((SIZE[0] - (bbox[2]-bbox[0])) // 2, line_y + 62), song_artist, font=font_artist, fill=(100, 95, 90))
+
+    buf = io.BytesIO()
+    img.save(buf, "PNG")
+    return base64.b64encode(buf.getvalue()).decode()
+
+@app.after_request
+def bypass_tunnel(response):
+    response.headers["Bypass-Tunnel-Reminder"] = "true"
+    return response
+
+@app.route("/")
+def index():
+    return render_template("index.html")
+
+@app.route("/generate", methods=["POST"])
+def generate():
+    theme = request.json.get("theme", "").strip()
+    if not theme:
+        return jsonify({"error": "주제를 입력해주세요"}), 400
+
+    try:
+        data = generate_quote_and_song(theme)
+    except Exception as e:
+        return jsonify({"error": f"생성 실패: {e}"}), 500
+
+    hand_b64 = make_image_b64(data["quote"], data["song_title"], data["song_artist"], "handwriting")
+    goth_b64 = make_image_b64(data["quote"], data["song_title"], data["song_artist"], "gothic")
+
+    return jsonify({
+        "quote": data["quote"],
+        "song_title": data["song_title"],
+        "song_artist": data["song_artist"],
+        "song_reason": data["song_reason"],
+        "hand_b64": hand_b64,
+        "goth_b64": goth_b64,
+    })
+
+if __name__ == "__main__":
+    app.run(host="0.0.0.0", port=5010, debug=False)

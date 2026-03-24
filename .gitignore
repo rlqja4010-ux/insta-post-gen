@@ -1,0 +1,6 @@
+__pycache__/
+fonts/
+output/
+*.exe
+generate.py
+static/output/
