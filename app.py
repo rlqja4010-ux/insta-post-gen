@@ -106,6 +106,12 @@ def make_image_b64(quote, song_title, song_artist, font_type) -> str:
         total_h = len(lines) * line_height
         if total_h <= MAX_BLOCK:
             break
+    # 가장 작은 글자로도 안 들어가면 넘치는 줄은 줄이고 끝에 말줄임표
+    max_lines = max(1, MAX_BLOCK // line_height)
+    if len(lines) > max_lines:
+        lines = lines[:max_lines]
+        lines[-1] = lines[-1].rstrip()[:max(0, width - 1)] + "…"
+        total_h = len(lines) * line_height
     y_start = max(40, (SIZE[1] - total_h) // 2 - 60)
 
     for i, line in enumerate(lines):

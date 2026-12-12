@@ -57,3 +57,9 @@ def test_long_quote_stays_inside_image():
 def test_short_quote_unchanged_layout_runs():
     low, h = _lowest_text_row(appmod.make_image_b64("한 줄\n두 줄", "곡", "가수", "handwriting"))
     assert 0 < low < h
+
+
+def test_extremely_long_quote_is_truncated_with_song_info_visible():
+    long_q = "\n".join(["오늘도 천천히 걸어가는 당신의 하루를 응원합니다 정말로 그렇게 생각해요"] * 40)
+    low, h = _lowest_text_row(appmod.make_image_b64(long_q, "곡", "가수", "gothic"))
+    assert low < h - 20
