@@ -168,6 +168,11 @@
     if (e.key === 'Enter') generate();
   });
 
+  // AI가 낸 글을 화면에 넣기 전에 < > & 따옴표를 바꿔 화면이 깨지거나 코드가 실행되지 않게 한다
+  function esc(t) {
+    return String(t == null ? '' : t).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  }
+
   async function generate() {
     const theme = document.getElementById('theme').value.trim();
     if (!theme) return;
@@ -183,17 +188,18 @@
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ theme })
       });
-      const data = await res.json();
+      let data;
+      try { data = await res.json(); } catch (_) { throw new Error('서버 응답을 읽지 못했어요. 잠시 뒤 다시 시도해 주세요.'); }
 
       if (data.error) throw new Error(data.error);
 
       document.getElementById('result').innerHTML = `
         <div class="quote-box">
-          <div class="quote-text">${data.quote.replace(/\n/g, '\n')}</div>
+          <div class="quote-text">${esc(data.quote)}</div>
           <hr class="divider">
           <div class="song-info">
-            <div class="song-title">♪ &nbsp;${data.song_title} &mdash; ${data.song_artist}</div>
-            <div class="song-reason">${data.song_reason}</div>
+            <div class="song-title">♪ &nbsp;${esc(data.song_title)} &mdash; ${esc(data.song_artist)}</div>
+            <div class="song-reason">${esc(data.song_reason)}</div>
           </div>
         </div>
         <div class="images">

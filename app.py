@@ -77,27 +77,42 @@ def generate_quote_and_song(theme: str) -> dict:
     return json.loads(text.strip())
 
 SIZE = (1080, 1080)
+MAX_THEME = 100
+REQUIRED_KEYS = ("quote", "song_title", "song_artist", "song_reason")
 
 def make_image_b64(quote, song_title, song_artist, font_type) -> str:
     img = Image.new("RGB", SIZE, (10, 10, 10))
     draw = ImageDraw.Draw(img)
 
     font_path = get_font_path(font_type)
-    try:
-        font_main   = ImageFont.truetype(font_path, 52) if font_path else ImageFont.load_default()
-        font_song   = ImageFont.truetype(font_path, 30) if font_path else ImageFont.load_default()
-        font_artist = ImageFont.truetype(font_path, 26) if font_path else ImageFont.load_default()
-    except Exception:
-        font_main = font_song = font_artist = ImageFont.load_default()
 
-    lines = []
-    for line in quote.split("\n"):
-        wrapped = textwrap.wrap(line, width=18) if line else [""]
-        lines.extend(wrapped)
+    def load(size):
+        try:
+            return ImageFont.truetype(font_path, size) if font_path else ImageFont.load_default()
+        except Exception:
+            return ImageFont.load_default()
 
-    line_height = 72
-    total_h = len(lines) * line_height
-    y_start = (SIZE[1] - total_h) // 2 - 60
+    font_song, font_artist = load(30), load(26)
+
+    # 글이 길면 글자 크기를 줄여 이미지 안에 들어오게 한다(AI가 긴 글을 줄 때 아래가 잘리던 것)
+    MAX_BLOCK = SIZE[1] - 360   # 글귀 영역 최대 높이(아래 노래 정보 자리 확보)
+    for size in range(52, 27, -4):
+        font_main = load(size)
+        width = max(10, int(18 * 52 / size))
+        lines = []
+        for line in quote.split("\n"):
+            lines.extend(textwrap.wrap(line, width=width) if line else [""])
+        line_height = int(size * 72 / 52)
+        total_h = len(lines) * line_height
+        if total_h <= MAX_BLOCK:
+            break
+    # 가장 작은 글자로도 안 들어가면 넘치는 줄은 줄이고 끝에 말줄임표
+    max_lines = max(1, MAX_BLOCK // line_height)
+    if len(lines) > max_lines:
+        lines = lines[:max_lines]
+        lines[-1] = lines[-1].rstrip()[:max(0, width - 1)] + "…"
+        total_h = len(lines) * line_height
+    y_start = max(40, (SIZE[1] - total_h) // 2 - 60)
 
     for i, line in enumerate(lines):
         bbox = draw.textbbox((0, 0), line, font=font_main)
@@ -130,14 +145,24 @@ def index():
 
 @app.route("/generate", methods=["POST"])
 def generate():
-    theme = request.json.get("theme", "").strip()
+    body = request.get_json(silent=True)
+    theme = body.get("theme", "") if isinstance(body, dict) else ""
+    theme = theme.strip() if isinstance(theme, str) else ""
     if not theme:
         return jsonify({"error": "주제를 입력해주세요"}), 400
+    if len(theme) > MAX_THEME:
+        return jsonify({"error": f"주제는 {MAX_THEME}자 이하로 입력해주세요"}), 400
 
     try:
         data = generate_quote_and_song(theme)
+        # AI 응답에 항목이 빠지거나 글자가 아니면 여기서 걸러 500 HTML 대신 안내 문구로
+        for k in REQUIRED_KEYS:
+            if not isinstance(data.get(k), str) or not data[k].strip():
+                raise ValueError("AI 응답 형식이 달랐어요")
     except Exception as e:
-        return jsonify({"error": f"생성 실패: {e}"}), 500
+        # 오류 원문(주소·키가 섞일 수 있음)은 화면에 내지 않고 종류만 안내
+        app.logger.warning("generate failed: %s", type(e).__name__)
+        return jsonify({"error": "글귀를 만들지 못했어요. 잠시 뒤 다시 시도해 주세요."}), 502
 
     hand_b64 = make_image_b64(data["quote"], data["song_title"], data["song_artist"], "handwriting")
     goth_b64 = make_image_b64(data["quote"], data["song_title"], data["song_artist"], "gothic")
