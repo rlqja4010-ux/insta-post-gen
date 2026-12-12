@@ -38,3 +38,22 @@ def test_good_response_returns_two_images(client, monkeypatch):
     r = client.post('/generate', json={'theme': '비'})
     d = r.get_json()
     assert r.status_code == 200 and d['hand_b64'] and d['goth_b64'] and d['quote'] == GOOD['quote']
+
+
+def _lowest_text_row(b64):
+    import base64, io
+    from PIL import Image
+    im = Image.open(io.BytesIO(base64.b64decode(b64))).convert('L')
+    px = im.load(); w, h = im.size
+    return max((y for y in range(h) for x in range(0, w, 3) if px[x, y] > 60), default=0), h
+
+
+def test_long_quote_stays_inside_image():
+    long_q = "\n".join(["오늘도 천천히 걸어가는 당신의 하루를 응원합니다 정말로 그렇게 생각해요"] * 8)
+    low, h = _lowest_text_row(appmod.make_image_b64(long_q, "곡", "가수", "gothic"))
+    assert low < h - 20, f"글이 이미지 아래로 잘림(마지막 글자 줄 {low}/{h})"
+
+
+def test_short_quote_unchanged_layout_runs():
+    low, h = _lowest_text_row(appmod.make_image_b64("한 줄\n두 줄", "곡", "가수", "handwriting"))
+    assert 0 < low < h

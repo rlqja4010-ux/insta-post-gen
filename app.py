@@ -85,21 +85,28 @@ def make_image_b64(quote, song_title, song_artist, font_type) -> str:
     draw = ImageDraw.Draw(img)
 
     font_path = get_font_path(font_type)
-    try:
-        font_main   = ImageFont.truetype(font_path, 52) if font_path else ImageFont.load_default()
-        font_song   = ImageFont.truetype(font_path, 30) if font_path else ImageFont.load_default()
-        font_artist = ImageFont.truetype(font_path, 26) if font_path else ImageFont.load_default()
-    except Exception:
-        font_main = font_song = font_artist = ImageFont.load_default()
 
-    lines = []
-    for line in quote.split("\n"):
-        wrapped = textwrap.wrap(line, width=18) if line else [""]
-        lines.extend(wrapped)
+    def load(size):
+        try:
+            return ImageFont.truetype(font_path, size) if font_path else ImageFont.load_default()
+        except Exception:
+            return ImageFont.load_default()
 
-    line_height = 72
-    total_h = len(lines) * line_height
-    y_start = (SIZE[1] - total_h) // 2 - 60
+    font_song, font_artist = load(30), load(26)
+
+    # 글이 길면 글자 크기를 줄여 이미지 안에 들어오게 한다(AI가 긴 글을 줄 때 아래가 잘리던 것)
+    MAX_BLOCK = SIZE[1] - 360   # 글귀 영역 최대 높이(아래 노래 정보 자리 확보)
+    for size in range(52, 27, -4):
+        font_main = load(size)
+        width = max(10, int(18 * 52 / size))
+        lines = []
+        for line in quote.split("\n"):
+            lines.extend(textwrap.wrap(line, width=width) if line else [""])
+        line_height = int(size * 72 / 52)
+        total_h = len(lines) * line_height
+        if total_h <= MAX_BLOCK:
+            break
+    y_start = max(40, (SIZE[1] - total_h) // 2 - 60)
 
     for i, line in enumerate(lines):
         bbox = draw.textbbox((0, 0), line, font=font_main)
