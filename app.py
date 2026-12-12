@@ -77,6 +77,8 @@ def generate_quote_and_song(theme: str) -> dict:
     return json.loads(text.strip())
 
 SIZE = (1080, 1080)
+MAX_THEME = 100
+REQUIRED_KEYS = ("quote", "song_title", "song_artist", "song_reason")
 
 def make_image_b64(quote, song_title, song_artist, font_type) -> str:
     img = Image.new("RGB", SIZE, (10, 10, 10))
@@ -130,14 +132,24 @@ def index():
 
 @app.route("/generate", methods=["POST"])
 def generate():
-    theme = request.json.get("theme", "").strip()
+    body = request.get_json(silent=True)
+    theme = body.get("theme", "") if isinstance(body, dict) else ""
+    theme = theme.strip() if isinstance(theme, str) else ""
     if not theme:
         return jsonify({"error": "주제를 입력해주세요"}), 400
+    if len(theme) > MAX_THEME:
+        return jsonify({"error": f"주제는 {MAX_THEME}자 이하로 입력해주세요"}), 400
 
     try:
         data = generate_quote_and_song(theme)
+        # AI 응답에 항목이 빠지거나 글자가 아니면 여기서 걸러 500 HTML 대신 안내 문구로
+        for k in REQUIRED_KEYS:
+            if not isinstance(data.get(k), str) or not data[k].strip():
+                raise ValueError("AI 응답 형식이 달랐어요")
     except Exception as e:
-        return jsonify({"error": f"생성 실패: {e}"}), 500
+        # 오류 원문(주소·키가 섞일 수 있음)은 화면에 내지 않고 종류만 안내
+        app.logger.warning("generate failed: %s", type(e).__name__)
+        return jsonify({"error": "글귀를 만들지 못했어요. 잠시 뒤 다시 시도해 주세요."}), 502
 
     hand_b64 = make_image_b64(data["quote"], data["song_title"], data["song_artist"], "handwriting")
     goth_b64 = make_image_b64(data["quote"], data["song_title"], data["song_artist"], "gothic")
