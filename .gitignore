@@ -4,3 +4,8 @@ output/
 *.exe
 generate.py
 static/output/
+
+# env files (examples stay tracked)
+.env
+.env.*
+!.env.example
